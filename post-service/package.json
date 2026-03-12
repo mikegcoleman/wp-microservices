@@ -1,0 +1,11 @@
+{
+  "name": "post-service",
+  "version": "1.0.0",
+  "dependencies": {
+    "express": "^4.18.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.11.3",
+    "amqplib": "^0.10.3",
+    "slugify": "^1.6.6"
+  }
+}

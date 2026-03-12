@@ -1,0 +1,57 @@
+# Strangler Fig Demo
+# Adds the original WordPress monolith to the microservices stack.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+#
+# WordPress runs on http://localhost:8080
+# Microservices API gateway on http://localhost:80
+#
+# After WordPress finishes setup, activate the "Microservices Bridge" plugin
+# in the WordPress admin and use Settings → Microservices to advance phases.
+
+services:
+
+  wordpress-db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wordpress
+      MYSQL_PASSWORD: wordpress_pass
+      MYSQL_ROOT_PASSWORD: root_pass
+    volumes:
+      - wordpress-db-data:/var/lib/mysql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_pass"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  wordpress:
+    image: wordpress:6.4-php8.2-apache
+    ports:
+      - "8080:80"
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress_pass
+      WORDPRESS_DB_NAME: wordpress
+      # Plugin reads these to reach the microservices (internal Docker network)
+      COMMENT_SERVICE_URL: http://comment-service:3003
+      SEARCH_SERVICE_URL: http://search-service:3005
+    volumes:
+      # Mount our plugin directory into WordPress
+      - ./wordpress-plugin:/var/www/html/wp-content/plugins/microservices-bridge
+      - wordpress-uploads:/var/www/html/wp-content/uploads
+    depends_on:
+      wordpress-db:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  wordpress-db-data:
+  wordpress-uploads:

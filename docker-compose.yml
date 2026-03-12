@@ -1,0 +1,312 @@
+version: '3.9'
+
+services:
+
+  # =========================================================
+  # INFRASTRUCTURE
+  # =========================================================
+
+  user-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: users
+      POSTGRES_USER: user_svc
+      POSTGRES_PASSWORD: user_pass
+    volumes:
+      - user-db-data:/var/lib/postgresql/data
+      - ./user-service/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user_svc -d users"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  post-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: posts
+      POSTGRES_USER: post_svc
+      POSTGRES_PASSWORD: post_pass
+    volumes:
+      - post-db-data:/var/lib/postgresql/data
+      - ./post-service/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U post_svc -d posts"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  comment-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: comments
+      POSTGRES_USER: comment_svc
+      POSTGRES_PASSWORD: comment_pass
+    volumes:
+      - comment-db-data:/var/lib/postgresql/data
+      - ./comment-service/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U comment_svc -d comments"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  media-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: media
+      POSTGRES_USER: media_svc
+      POSTGRES_PASSWORD: media_pass
+    volumes:
+      - media-db-data:/var/lib/postgresql/data
+      - ./media-service/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U media_svc -d media"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  search-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: search
+      POSTGRES_USER: search_svc
+      POSTGRES_PASSWORD: search_pass
+    volumes:
+      - search-db-data:/var/lib/postgresql/data
+      - ./search-service/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U search_svc -d search"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "15672:15672"   # RabbitMQ management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # MinIO console
+    volumes:
+      - minio-data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # =========================================================
+  # APPLICATION SERVICES
+  # =========================================================
+
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3001
+      DB_HOST: user-db
+      DB_PORT: 5432
+      DB_NAME: users
+      DB_USER: user_svc
+      DB_PASSWORD: user_pass
+      JWT_SECRET: ${JWT_SECRET:-supersecretjwt}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      user-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: unless-stopped
+
+  post-service:
+    build:
+      context: ./post-service
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3002
+      DB_HOST: post-db
+      DB_PORT: 5432
+      DB_NAME: posts
+      DB_USER: post_svc
+      DB_PASSWORD: post_pass
+      JWT_SECRET: ${JWT_SECRET:-supersecretjwt}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq
+    depends_on:
+      post-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: unless-stopped
+
+  comment-service:
+    build:
+      context: ./comment-service
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3003
+      DB_HOST: comment-db
+      DB_PORT: 5432
+      DB_NAME: comments
+      DB_USER: comment_svc
+      DB_PASSWORD: comment_pass
+      JWT_SECRET: ${JWT_SECRET:-supersecretjwt}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq
+    depends_on:
+      comment-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: unless-stopped
+
+  media-service:
+    build:
+      context: ./media-service
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3004
+      DB_HOST: media-db
+      DB_PORT: 5432
+      DB_NAME: media
+      DB_USER: media_svc
+      DB_PASSWORD: media_pass
+      JWT_SECRET: ${JWT_SECRET:-supersecretjwt}
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_BUCKET: wordpress-media
+      MINIO_USE_SSL: "false"
+    depends_on:
+      media-db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    networks:
+      - backend
+    restart: unless-stopped
+
+  search-service:
+    build:
+      context: ./search-service
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3005
+      DB_HOST: search-db
+      DB_PORT: 5432
+      DB_NAME: search
+      DB_USER: search_svc
+      DB_PASSWORD: search_pass
+      JWT_SECRET: ${JWT_SECRET:-supersecretjwt}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq
+    depends_on:
+      search-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      API_GATEWAY_URL: http://api-gateway
+      NEXT_PUBLIC_API_URL: ""
+    depends_on:
+      - api-gateway
+    networks:
+      - backend
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+    depends_on:
+      - user-service
+      - post-service
+      - comment-service
+      - media-service
+      - search-service
+    networks:
+      - backend
+    restart: unless-stopped
+
+# =========================================================
+# VOLUMES
+# =========================================================
+
+volumes:
+  user-db-data:
+  post-db-data:
+  comment-db-data:
+  media-db-data:
+  search-db-data:
+  redis-data:
+  rabbitmq-data:
+  minio-data:
+
+# =========================================================
+# NETWORKS
+# =========================================================
+
+networks:
+  backend:
+    driver: bridge
